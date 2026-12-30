@@ -22,6 +22,7 @@ namespace ws28 {
 			for(auto &p : m_Headers){
 				if(p.first == key) f(p.second);
 			}
+			
 		}
 		
 		std::optional<std::string_view> Get(std::string_view key) const {
@@ -37,6 +38,7 @@ namespace ws28 {
 			for(auto &p : m_Headers){
 				f(p.first, p.second);
 			}
+			
 		}
 		
 	private:

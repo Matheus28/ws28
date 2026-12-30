@@ -10,7 +10,7 @@
 #include <cassert>
 
 namespace ws28 {
-	
+
 namespace detail {
 	template<size_t Length>
 	static auto base64_encode_static(const std::byte (&input)[Length]){
@@ -31,6 +31,7 @@ namespace detail {
 			b.remove_prefix(1);
 			if(a.empty()) return true;
 		}
+		
 	}
 	
 	bool equalsi(std::string_view a, std::string_view b, size_t n){
@@ -84,12 +85,13 @@ namespace detail {
 					assert(header.front() == ',');
 					header.remove_prefix(1);
 				}
+				
 			}
+			
 		}
 		
 		return hasMatch;
 	}
-	
 	
 	struct Corker {
 		Client &client;
@@ -110,7 +112,7 @@ struct DataFrameHeader {
 		data[0] = 0;
 		data[1] = 0;
 	}
-
+	
 	void fin(bool v) { data[0] &= ~(1 << 7); data[0] |= v << 7; }
 	void rsv1(bool v) { data[0] &= ~(1 << 6); data[0] |= v << 6; }
 	void rsv2(bool v) { data[0] &= ~(1 << 5); data[0] |= v << 5; }
@@ -120,25 +122,26 @@ struct DataFrameHeader {
 		data[0] &= ~0x0F;
 		data[0] |= v & 0x0F;
 	}
-
+	
 	void len(uint8_t v) {
 		data[1] &= ~0x7F;
 		data[1] |= v & 0x7F;
 	}
-
+	
 	bool fin() { return (data[0] >> 7) & 1; }
 	bool rsv1() { return (data[0] >> 6) & 1; }
 	bool rsv2() { return (data[0] >> 5) & 1; }
 	bool rsv3() { return (data[0] >> 4) & 1; }
 	bool mask() { return (data[1] >> 7) & 1; }
-
+	
 	uint8_t opcode() {
 		return data[0] & 0x0F;
 	}
-
+	
 	uint8_t len() {
 		return data[1] & 0x7F;
 	}
+	
 };
 
 Client::Client(Server *server, SocketHandle socket) : m_pServer(server), m_Socket(std::move(socket)){
@@ -150,7 +153,7 @@ Client::Client(Server *server, SocketHandle socket) : m_pServer(server), m_Socke
 	
 	{ // Put IP in m_IP
 		m_IP[0] = '\0';
-		struct sockaddr_storage addr;
+		struct sockaddr_storage addr = {}; // Nothing is put in it if the client is already gone
 		int addrLen = sizeof(addr);
 		uv_tcp_getpeername(m_Socket.get(), (sockaddr*) &addr, &addrLen);
 		
@@ -168,9 +171,11 @@ Client::Client(Server *server, SocketHandle socket) : m_pServer(server), m_Socke
 			if(strncmp(m_IP, ipv4Prefix, strlen(ipv4Prefix)) == 0){
 				memmove(m_IP, m_IP + strlen(ipv4Prefix), strlen(m_IP) - strlen(ipv4Prefix) + 1);
 			}
+			
 		}else{
 			// Server::OnConnection will destroy us
 		}
+		
 	}
 	
 	uv_read_start((uv_stream_t*) m_Socket.get(), [](uv_handle_t*, size_t suggested_size, uv_buf_t *buf){
@@ -185,6 +190,7 @@ Client::Client(Server *server, SocketHandle socket) : m_pServer(server), m_Socke
 			}else if(nread > 0){
 				client->OnRawSocketData(buf->base, (size_t) nread);
 			}
+			
 		}
 		
 		if(buf != nullptr) delete[] buf->base;
@@ -239,9 +245,8 @@ void Client::Destroy(){
 			uv_close((uv_handle_t*) timer, [](uv_handle_t *h){ delete (uv_timer_t*) h;});
 		}, 0, 0);
 	}
+	
 }
-
-
 
 template<size_t N>
 void Client::WriteRaw(uv_buf_t bufs[N]){
@@ -250,7 +255,7 @@ void Client::WriteRaw(uv_buf_t bufs[N]){
 	// Try to write without allocating memory first, if that doesn't work, we call WriteRawQueue
 	int written = uv_try_write((uv_stream_t*) m_Socket.get(), bufs, N);
 	if(written == UV_EAGAIN) written = 0;
-		
+	
 	if(written >= 0){
 		size_t totalLength = 0;
 		
@@ -286,6 +291,7 @@ void Client::WriteRaw(uv_buf_t bufs[N]){
 		Destroy();
 		return;
 	}
+	
 }
 
 void Client::WriteRawQueue(std::unique_ptr<char[]> data, size_t len){
@@ -300,14 +306,14 @@ void Client::WriteRawQueue(std::unique_ptr<char[]> data, size_t len){
 	uv_buf_t buf;
 	buf.base = data.get();
 	buf.len = len;
-
+	
 	auto request = new CustomWriteRequest();
 	request->client = shared_from_this();
 	request->data = std::move(data);
 	
 	if(uv_write(&request->req, (uv_stream_t*) m_Socket.get(), &buf, 1, [](uv_write_t* req, int status){
 		auto request = (CustomWriteRequest*) req;
-
+		
 		if(status < 0){
 			request->client->Destroy();
 		}
@@ -317,6 +323,7 @@ void Client::WriteRawQueue(std::unique_ptr<char[]> data, size_t len){
 		delete request;
 		Destroy();
 	}
+	
 }
 
 template<size_t N>
@@ -326,10 +333,12 @@ void Client::Write(uv_buf_t bufs[N]){
 		for(size_t i = 0; i < N; ++i){
 			if(!m_pTLS->Write(bufs[i].base, bufs[i].len)) return Destroy();
 		}
+		
 		FlushTLS();
 	}else{
 		WriteRaw<N>(bufs);
 	}
+	
 }
 
 void Client::Write(const char *data, size_t len){
@@ -369,11 +378,12 @@ void Client::WriteDataFrameHeader(uint8_t opcode, size_t len, char *headerStart)
 			*(uint8_t*)(headerStart + 2) = (len >> 8) & 0xFF;
 			*(uint8_t*)(headerStart + 3) = (len >> 0) & 0xFF;
 		}
+		
 	}else{
 		header.len(len);
 	}
+	
 }
-
 
 size_t Client::GetDataFrameHeaderSize(size_t len){
 	if(len >= 126){
@@ -382,9 +392,11 @@ size_t Client::GetDataFrameHeaderSize(size_t len){
 		}else{
 			return 4;
 		}
+		
 	}else{
 		return 2;
 	}
+	
 }
 
 void Client::OnRawSocketData(char *data, size_t len){
@@ -406,7 +418,9 @@ void Client::OnRawSocketData(char *data, size_t len){
 			if(m_pServer->m_fnCheckTCPConnection && !m_pServer->m_fnCheckTCPConnection(GetIP(), false)){
 				return Destroy();
 			}
+			
 		}
+		
 	}
 	
 	if(IsSecure()){
@@ -420,6 +434,7 @@ void Client::OnRawSocketData(char *data, size_t len){
 	}else{
 		OnSocketData(data, len);
 	}
+	
 }
 
 void Client::OnSocketData(char *data, size_t len){
@@ -465,6 +480,7 @@ void Client::OnSocketData(char *data, size_t len){
 				assert(m_Buffer.empty());
 				m_Buffer.insert(m_Buffer.end(), buffer.data(), buffer.data() + buffer.size());
 			}
+			
 		}else{
 			if(buffer.empty()){
 				m_Buffer.clear();
@@ -472,7 +488,9 @@ void Client::OnSocketData(char *data, size_t len){
 				memmove(m_Buffer.data(), buffer.data(), buffer.size());
 				m_Buffer.resize(buffer.size());
 			}
+			
 		}
+		
 	};
 	
 	if(!m_bHasCompletedHandshake && m_pServer->GetAllowAlternativeProtocol() && buffer[0] == 0x00){
@@ -480,7 +498,7 @@ void Client::OnSocketData(char *data, size_t len){
 		m_bUsingAlternativeProtocol = true;
 		Consume(1);
 		
-		if(!m_pServer->m_fnCheckAlternativeConnection || m_pServer->m_fnCheckAlternativeConnection(this)){
+		if(m_pServer->m_fnCheckAlternativeConnection && !m_pServer->m_fnCheckAlternativeConnection(this)){
 			Destroy();
 			return;
 		}
@@ -587,6 +605,7 @@ void Client::OnSocketData(char *data, size_t len){
 				if(!detail::equalsi(*upgrade, "websocket")){
 					return MalformedRequest();
 				}
+				
 			}else{
 				
 				HTTPResponse res;
@@ -618,6 +637,7 @@ void Client::OnSocketData(char *data, size_t len){
 				Destroy();
 				return;
 			}
+			
 		}
 		
 		// WebSocket upgrades must be GET
@@ -647,7 +667,6 @@ void Client::OnSocketData(char *data, size_t len){
 			Destroy();
 			return;
 		}
-		
 		
 		securityKey += "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 		std::byte hash[20];
@@ -718,7 +737,7 @@ void Client::OnSocketData(char *data, size_t len){
 			assert(header.mask());
 			
 			char *curPosition = (char*) buffer.data() + 2;
-
+			
 			size_t frameLength = header.len();
 			if(frameLength == 126){
 				if(buffer.size() < 4) return Bail();
@@ -726,15 +745,15 @@ void Client::OnSocketData(char *data, size_t len){
 				curPosition += 2;
 			}else if(frameLength == 127){
 				if(buffer.size() < 10) return Bail();
-
+				
 				frameLength = ((uint64_t)*(uint8_t*)(curPosition) << 56) | ((uint64_t)*(uint8_t*)(curPosition + 1) << 48)
 					| ((uint64_t)*(uint8_t*)(curPosition + 2) << 40) | ((uint64_t)*(uint8_t*)(curPosition + 3) << 32)
 					| (*(uint8_t*)(curPosition + 4) << 24) | (*(uint8_t*)(curPosition + 5) << 16)
 					| (*(uint8_t*)(curPosition + 6) << 8) | (*(uint8_t*)(curPosition + 7) << 0);
-
+				
 				curPosition += 8;
 			}
-
+			
 			auto amountLeft = buffer.size() - (curPosition - buffer.data());
 			const char *maskKey = nullptr;
 			
@@ -757,7 +776,8 @@ void Client::OnSocketData(char *data, size_t len){
 				
 				for(size_t i = frameLength & ~3; i < frameLength; ++i){
 					curPosition[i] ^= maskKey[i % 4];
-				} 
+				}
+				
 			}
 			
 			if(header.opcode() >= 0x08){
@@ -794,11 +814,11 @@ void Client::OnSocketData(char *data, size_t len){
 			
 			Consume((curPosition - buffer.data()) + frameLength);
 		}
+		
 	}
 	
 	// Unreachable
 }
-
 
 void Client::ProcessDataFrame(uint8_t opcode, char *data, size_t len){
 	switch(opcode){
@@ -829,6 +849,7 @@ void Client::ProcessDataFrame(uint8_t opcode, char *data, size_t len){
 				case 1006:
 				case 1015:
 					invalid = true;
+					break;
 				default:;
 				}
 				
@@ -841,6 +862,7 @@ void Client::ProcessDataFrame(uint8_t opcode, char *data, size_t len){
 					Close(1002, "Close reason is not UTF-8");
 					return;
 				}
+				
 			}
 			
 			// Copy close message
@@ -860,6 +882,7 @@ void Client::ProcessDataFrame(uint8_t opcode, char *data, size_t len){
 			// We always close the tcp connection on our side, as allowed in 7.1.1
 			Destroy();
 		}
+	
 	break;
 	
 	case 1: // Text
@@ -873,6 +896,7 @@ void Client::ProcessDataFrame(uint8_t opcode, char *data, size_t len){
 	default:
 		return Close(1002, "Unknown op code");
 	}
+	
 }
 
 void Client::Close(uint16_t code, const char *reason, size_t reasonLen){
@@ -893,20 +917,22 @@ void Client::Close(uint16_t code, const char *reason, size_t reasonLen){
 			char header[MAX_HEADER_SIZE];
 			WriteDataFrameHeader(8, 2 + reasonLen, header);
 			
-			uv_buf_t bufs[2];
+			uv_buf_t bufs[3];
 			bufs[0].base = header;
 			bufs[0].len = GetDataFrameHeaderSize(2 + reasonLen);
-			bufs[1].base = (char*) reason;
-			bufs[1].len = reasonLen;
+			bufs[1].base = coded;
+			bufs[1].len = sizeof(coded);
+			bufs[2].base = (char*) reason;
+			bufs[2].len = reasonLen;
 			
-			Write<2>(bufs);
+			Write<3>(bufs);
 		}
+		
 	}
 	
 	// We always close the tcp connection on our side, as allowed in 7.1.1
 	Destroy();
 }
-
 
 void Client::Send(const char *data, size_t len, uint8_t opcode){
 	if(!m_Socket) return;
@@ -938,6 +964,7 @@ void Client::Send(const char *data, size_t len, uint8_t opcode){
 		
 		Write<2>(bufs);
 	}
+	
 }
 
 void Client::InitSecure(){
@@ -975,10 +1002,10 @@ void Client::Cork(bool v){
 	if(!enable){
 		::send(fd, "", 0, 0);
 	}
+	
 #endif
 	
 #endif
 }
-
 
 }

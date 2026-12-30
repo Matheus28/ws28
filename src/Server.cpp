@@ -7,7 +7,7 @@
 namespace ws28{
 
 Server::Server(uv_loop_t *loop, std::shared_ptr<SSL_CTX> ctx) : m_pLoop(loop), m_pSSLContext(ctx){
-
+	
 	m_fnCheckConnection = [](Client*, HTTPRequest &req) -> bool {
 		auto host = req.headers.Get("host");
 		if(!host) return true; // No host header, default to accept
@@ -77,6 +77,7 @@ void Server::DestroyClients(){
 	while(!m_Clients.empty()){
 		m_Clients.back()->Destroy();
 	}
+	
 }
 
 Server::~Server(){
@@ -91,7 +92,7 @@ void Server::OnConnection(uv_stream_t* server, int status){
 	uv_tcp_init(m_pLoop, socket.get());
 	
 	socket->data = nullptr;
-
+	
 	if(uv_accept(server, (uv_stream_t*) socket.get()) == 0){
 		auto client = std::shared_ptr<Client>(new Client(this, std::move(socket)));
 		m_Clients.emplace_back(client);
@@ -99,6 +100,7 @@ void Server::OnConnection(uv_stream_t* server, int status){
 		// If for whatever reason uv_tcp_getpeername failed (happens... somehow?)
 		if(client->GetIP()[0] == '\0') client->Destroy();
 	}
+	
 }
 
 void Server::NotifyClientPreDestroyed(Client *client){
@@ -108,6 +110,7 @@ void Server::NotifyClientPreDestroyed(Client *client){
 			m_Clients.pop_back();
 			return;
 		}
+		
 	}
 	
 	assert(false);

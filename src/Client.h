@@ -5,7 +5,6 @@
 #include <memory>
 #include <uv.h>
 #include <algorithm>
-#include <map>
 
 #include "Headers.h"
 #include "TLS.h"
@@ -20,6 +19,7 @@ namespace ws28 {
 					delete (uv_tcp_t*) h;
 				});
 			}
+			
 		};
 	}
 	

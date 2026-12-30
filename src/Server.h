@@ -2,9 +2,10 @@
 #define H_2ABA91710E664A51814F459521E1C4D4
 
 #include <memory>
-#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <cassert>
 
 #include "Client.h"
@@ -31,12 +32,12 @@ namespace ws28 {
 		// Appends a response header. The following headers cannot be changed:
 		// Connection: close
 		// Content-Length: body.size()
-		HTTPResponse& header(std::string_view key, std::string_view value){ headers.emplace(std::string(key), std::string(value)); return *this; }
+		HTTPResponse& header(std::string_view key, std::string_view value){ headers.emplace_back(key, value); return *this; }
 		
 	private:
 		int statusCode = 200;
 		std::string body;
-		std::multimap<std::string, std::string> headers;
+		std::vector<std::pair<std::string, std::string>> headers;
 		
 		friend class Client;
 	};

@@ -6,8 +6,10 @@
 
 #include <openssl/bio.h>
 #include <openssl/err.h>
-#include <openssl/pem.h>
 #include <openssl/ssl.h>
+// OpenSSL has a deprecated "#define sk_free OPENSSL_sk_free", and Skia has a function called sk_free.
+// In a unity build these headers can come before Skia's, which then declares the wrong function and fails to link.
+#undef sk_free
 
 namespace ws28 {
 
@@ -31,7 +33,11 @@ public:
 			SSL_set_connect_state(m_SSL);
 		}
 		
-		if(!server && hostname) SSL_set_tlsext_host_name(m_SSL, hostname);
+		if(!server && hostname){
+			SSL_set_tlsext_host_name(m_SSL, hostname);
+			X509_VERIFY_PARAM_set1_host(SSL_get0_param(m_SSL), hostname, 0); // Only matters if the context checks certificates
+		}
+		
 		SSL_set_bio(m_SSL, m_ReadBIO, m_WriteBIO);
 		
 		if(!server) DoSSLHandhake();
@@ -91,6 +97,7 @@ public:
 				if(n > 0){
 					f(buf, (size_t) n);
 				}
+				
 			}while(n > 0);
 			
 			auto status = GetSSLStatus(n);
@@ -103,10 +110,12 @@ public:
 					}else if(!BIO_should_retry(m_WriteBIO)){
 						return false;
 					}
+					
 				}while(n > 0);
 			}else if(status == SSLSTATUS_FAIL){
 				return false;
 			}
+			
 		}
 		
 		return true;
@@ -124,10 +133,22 @@ public:
 			
 			f(buf.data(), buf.size());
 		}
+		
 	}
 	
 	bool IsHandshakeFinished(){
 		return SSL_is_init_finished(m_SSL);
+	}
+	
+	// Whether the other side said that it won't send anything else. If it closes without that, something could be missing
+	bool HasReceivedClose() const { return m_bHasReceivedClose; }
+	
+	// Why the certificate of the other side was refused, null if it wasn't
+	const char* GetCertificateError() const {
+		if(SSL_get_verify_mode(m_SSL) == SSL_VERIFY_NONE) return nullptr;
+		
+		auto result = SSL_get_verify_result(m_SSL);
+		return result == X509_V_OK ? nullptr : X509_verify_cert_error_string(result);
 	}
 	
 private:
@@ -141,10 +162,14 @@ private:
 				return SSLSTATUS_WANT_IO;
 				
 			case SSL_ERROR_ZERO_RETURN:
+				m_bHasReceivedClose = true;
+				return SSLSTATUS_FAIL;
+				
 			case SSL_ERROR_SYSCALL:
 			default:
 				return SSLSTATUS_FAIL;
 		}
+		
 	}
 	
 	void QueueEncrypted(const char *buf, size_t len){
@@ -175,8 +200,10 @@ private:
 					}else if(!BIO_should_retry(m_WriteBIO)){
 						return false;
 					}
+					
 				}while(n > 0);
 			}
+			
 		}
 		
 		return true;
@@ -205,8 +232,6 @@ private:
 		return status;
 	}
 	
-	
-	
 	std::vector<char> m_EncryptBuf; // Bytes waiting to be encrypted
 	std::vector<char> m_WriteBuf; // Bytes waiting to be written to the socket
 	
@@ -214,6 +239,7 @@ private:
 	SSL *m_SSL;
 	BIO *m_ReadBIO;
 	BIO *m_WriteBIO;
+	bool m_bHasReceivedClose = false;
 };
 
 }
